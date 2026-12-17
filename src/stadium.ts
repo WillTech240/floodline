@@ -231,6 +231,7 @@ function makeSky(scene: T.Scene) {
   });
   const sky = new T.Mesh(new T.SphereGeometry(780, 40, 24), material);
   sky.frustumCulled = false;
+  sky.renderOrder=50;
   scene.add(sky);
   return { sky, twilight: uniforms.twilight };
 }

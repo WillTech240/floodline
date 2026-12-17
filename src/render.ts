@@ -1,5 +1,5 @@
 import * as T from "three";
-import { apply, pose, interpolate } from "./camera";
+import { apply, pose, flight, entry, makeTour } from "./camera";
 import { architecture } from "./architecture";
 import { at, seatPoint, seating } from "./seating";
 import { createStadium } from "./stadium";
@@ -9,6 +9,7 @@ export function mount(
   first: Choice,
   change: (c: Choice, enter: boolean) => void,
   loss: () => void,
+  flyIn: () => void,
 ) {
   const renderer = new T.WebGLRenderer({
     antialias: true,
@@ -18,7 +19,23 @@ export function mount(
   const { scene, sky, canopy } = createStadium();
   const model = seating(scene);
   const roof = architecture(scene);
-  const skyline=scene.getObjectByName("skyline")!;
+  const canopyMaterials=new Map<T.Material,T.Material>();
+  canopy.children.forEach(o=>{
+    if(!(o instanceof T.Mesh || o instanceof T.Sprite))return;
+    const source=o.material;
+    if(!canopyMaterials.has(source)){
+      const m=source.clone();
+      m.transparent=true;
+      m.userData.baseOpacity=m.opacity;
+      canopyMaterials.set(source,m);
+    }
+    o.material=canopyMaterials.get(source)!;
+  });
+  function canopyLight(amount:number){
+    canopy.visible=amount>0;
+    for(const m of canopyMaterials.values())m.opacity=m.userData.baseOpacity*amount;
+  }
+  let fullRatio=1;
   let aperture = first.mode==="arrival"?0:1;
   const camera = new T.PerspectiveCamera(50, 1, 0.05, 1100);
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -37,9 +54,14 @@ export function mount(
   function draw() {
     apply(camera, view);
     sky.position.copy(view.position);
-    canopy.visible = view.position.y < 23.1;
+    canopyLight(1-T.MathUtils.smoothstep(view.position.y,19.9,23.4));
     roof(aperture);
-    skyline.visible=view.position.y>45;
+    model.showSeats(view.position.y<96);
+    if(busy){
+      label.hidden=true;
+      renderer.render(scene,camera);
+      return;
+    }
     const point = current.mode==="section"?seatPoint(current):at(current.section, 6, 9);
     point.y += 0.7;
     point.project(camera);
@@ -57,6 +79,8 @@ export function mount(
     cancelAnimationFrame(frame);
     aperture = current.mode==="arrival"?0:1;
     busy = false;
+    model.finish();
+    if(renderer.getPixelRatio()!==fullRatio) renderer.setPixelRatio(fullRatio);
     host.dataset.busy = "false";
     model.update(current);
     view = pose(current, camera.aspect);
@@ -66,9 +90,10 @@ export function mount(
   }
   function resize() {
     camera.aspect = host.clientWidth / host.clientHeight;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.65));
+    fullRatio=Math.min(devicePixelRatio,1.6,Math.sqrt(1600000/(host.clientWidth*host.clientHeight)));
+    renderer.setPixelRatio(fullRatio);
     renderer.setSize(host.clientWidth, host.clientHeight, false);
-    settle();
+    if(!busy)settle();
   }
   const observer = new ResizeObserver(()=>{
     if(canvas.clientWidth!==host.clientWidth||canvas.clientHeight!==host.clientHeight||
@@ -87,32 +112,42 @@ export function mount(
     cancelAnimationFrame(frame);
     yaw = tilt = targetYaw = targetTilt = 0;
     if (motion.matches) return settle();
-    const start = view,
-      end = pose(c, camera.aspect),
-      high = ![before.mode,c.mode].includes("seat") || [before.mode,c.mode].includes("overview");
+    const start=view, end=pose(c,camera.aspect);
     const startOpen=aperture, endOpen=c.mode==="arrival"?0:1;
-    const duration = (c.vip||before.vip) ? 2600 : startOpen!==endOpen ? 2050 : high ? 1550 : 1860;
-    busy = true;
-    host.dataset.busy = "true";
-    const outbound = c.mode === "overview" || before.mode === "seat";
-    const early = outbound ? c : before;
-    if(early!==before)model.update(early);
-    let changed = false;
-    let origin = 0;
-    function animate(now: number) {
-      origin ||= now;
-      const t = Math.min(1, (now - origin) / duration);
-      if (!changed && t >= (high ? 0.57 : 0.62)) {
-        model.update(c);
-        changed = true;
-      }
-      if (t >= 1) return settle();
-      view = interpolate(start, end, t, high, outbound, !!(c.vip||before.vip));
-      aperture=T.MathUtils.lerp(startOpen,endOpen,T.MathUtils.smootherstep(t,.05,.92));
+    const modes=[before.mode,c.mode];
+    const opening=modes.includes("arrival");
+    const direct=opening && modes.includes("seat");
+    const seated=modes.includes("seat") && modes.includes("section");
+    const reverse=before.mode==="seat" || c.mode==="arrival" ||
+      (before.mode==="section" && c.mode==="block") ||
+      (before.mode==="block" && c.mode==="overview");
+    const duration=direct?13500:opening?6500:seated?(c.vip||before.vip?6300:5300):
+      modes.includes("overview")?4800:4100;
+    busy=true;
+    host.dataset.busy="true";
+    model.transition(c);
+    const a=reverse?end:start,b=reverse?start:end;
+    const tour=direct?makeTour(a,b):null;
+    let previous=0,elapsed=0,slowFrames=0;
+    function animate(now:number){
+      const delta=now-(previous||now);
+      previous=now;
+      // Reduce pixel cost if the GPU misses successive frame deadlines.
+      if(delta>36 && ++slowFrames===4)
+        renderer.setPixelRatio(Math.min(fullRatio*.77,1));
+      elapsed+=Math.min(delta,150);
+      const t=Math.min(1,elapsed/duration);
+      if(t>=1 || motion.matches)return settle();
+      const u=reverse?1-t:t;
+      view=tour?tour(u):opening?entry(start,end,t):
+        flight(a,b,u,seated,!!(c.vip||before.vip));
+      aperture=T.MathUtils.lerp(startOpen,endOpen,
+        T.MathUtils.smootherstep(t,direct?(reverse ? .5 : .025):.07,direct?(reverse ? .975 : .5):.9));
+      model.blend(T.MathUtils.smootherstep(t,seated?0:.45,seated ? .5 : .97));
       draw();
-      frame = requestAnimationFrame(animate);
+      frame=requestAnimationFrame(animate);
     }
-    frame = requestAnimationFrame(animate);
+    frame=requestAnimationFrame(animate);
   }
 
   function sweep(){
@@ -141,8 +176,11 @@ export function mount(
           0.61 - base.pitch,
         );
     cancelAnimationFrame(frame);
-    function move() {
-      const k = motion.matches ? 1 : 0.42;
+    let last=performance.now();
+    function move(now:number) {
+      const dt=Math.min(64,Math.max(1,now-last));
+      last=now;
+      const k=motion.matches?1:1-Math.exp(-dt/(reset?245:85));
       yaw += (targetYaw - yaw) * k;
       tilt += (targetTilt - tilt) * k;
       view = { ...base, yaw: base.yaw + yaw, pitch: base.pitch + tilt };
@@ -155,7 +193,7 @@ export function mount(
   let drag: PointerEvent | undefined;
   function pick(e: PointerEvent, enter: boolean) {
     if (busy || current.mode === "seat") return;
-    if(current.mode==="arrival"){if(enter)change(current,true);return;}
+    if(current.mode==="arrival"){if(enter)flyIn();return;}
     const rect = canvas.getBoundingClientRect();
     const hit = model.pick(
       camera,
@@ -217,7 +255,8 @@ export function mount(
     renderer.setPixelRatio(1);
     renderer.setSize(640,360,false);
     sky.position.copy(lens.position);
-    canopy.visible=true;
+    canopyLight(1);
+    model.showSeats(true);
     roof(1);
     model.update({...c,mode:"seat"});
     renderer.render(scene,lens);
@@ -230,6 +269,7 @@ export function mount(
   }
   return {
     preview,
+    skip(){ if(busy)settle(); },
     sweep,
     set,
     pan,

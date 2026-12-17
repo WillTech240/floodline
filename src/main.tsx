@@ -70,6 +70,12 @@ function App() {
     history.pushState(next,"","#"+next.mode);
     set(next);
   }
+  function flyIn(){
+    // Keep Change seat and browser Back consistent with manual exploration.
+    for(const mode of ["overview","block","section","seat"] as const)
+      history.pushState({...initial,mode},"","#"+mode);
+    set({...initial,mode:"seat"});
+  }
   function enterTicket(){
     close();
     const next:Choice={...ticket,mode:"seat"};
@@ -96,6 +102,7 @@ function App() {
             },
             change,
             lost,
+            flyIn,
           );
         loaded(true);
       })
@@ -183,14 +190,16 @@ function App() {
           </button>
         </nav>
       </header>
-      {arrival ? <section className="intro">
+      <button className="skip" onClick={()=>api.current?.skip()}>Skip flight ›</button>
+      <section className={"intro"+(arrival?"":" departed")} inert={!arrival}>
         <div className="eyebrow"><i/> 3D STADIUM TOUR</div>
         <h1>Find your<br/><em>view.</em></h1>
-        <button className="primary" disabled={!ready} onClick={action}>
-          {ready?"Enter stadium":"Loading arena…"} <span>↗</span>
+        <button className="primary" disabled={!ready} onClick={fallback?action:flyIn}>
+          {ready?fallback?"Enter stadium":"Fly into stadium":"Loading arena…"} <span>↗</span>
         </button>
-        <small>Scroll or tap to begin</small>
-      </section> : <div className="guide" key={mode}>
+        {!fallback && <button className="maplink" disabled={!ready} onClick={action}>Choose seats on map →</button>}
+      </section>
+      {!arrival && <div className="guide" key={mode}>
         <div className="eyebrow">{map?"01  /  04":block?"02  /  04":inside?"04  /  04":"03  /  04"}　{map?"ARENA":s.stand.toUpperCase()}</div>
         <h1>{map?"Choose a stand":block?"Choose a block":inside?c.vip?"Skybox view":"View from your seat":"Choose a seat"}</h1>
         {fallback?<p>Approximate view · Use the list below</p>:inside?

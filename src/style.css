@@ -521,3 +521,23 @@ dialog .primary{width:100%}
 @media(max-height:540px){.intro h1{font-size:46px}.intro{top:55%}.intro button{margin-top:12px}}
 .scan{margin-left:8px}
 @media(prefers-reduced-motion:reduce){.scan{display:none}}
+
+.intro .maplink{display:flex;color:white;background:#061223b0;margin:0;padding:0 16px;font-size:13px}
+.intro .maplink:hover{color:var(--cyan)}
+.intro.departed,.world[data-busy=true]~.intro{opacity:0;visibility:hidden}
+.skip{position:absolute;right:var(--gap);bottom:32px;border:1px solid var(--line);border-radius:32px;background:#051124ad;padding:0 18px;visibility:hidden;opacity:0}
+.world[data-busy=true]~.skip{visibility:visible;opacity:1}
+.world[data-busy=true]~:is(footer,.guide,.hint){visibility:hidden;opacity:0;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+  .intro,.skip,footer,.guide,.hint{transition:opacity .6s,visibility .6s}
+  .guide{animation:none}
+  .shade{transition:opacity .9s}
+  .world[data-busy=true]~.shade{opacity:.43}
+  .world[data-busy=true]~.skip{transition-delay:.45s}
+  #pin:not([hidden]){animation:pin-in .55s ease}
+  @keyframes pin-in{from{opacity:0}}
+}
+@media(max-width:780px){
+  .intro .maplink{bottom:0;justify-content:center}
+  .intro .primary{bottom:48px}
+}

@@ -152,6 +152,34 @@ export function seating(scene: T.Scene) {
     last = selected;
     seats.instanceColor!.needsUpdate = backs.instanceColor!.needsUpdate = true;
   }
+  // Blend old and new section colors on the GPU.
+  const source=new T.InstancedBufferAttribute(new Float32Array(seats.count*3),3);
+  seats.geometry.setAttribute("previousTint",source);
+  const mixAmount={value:1};
+  seats.material.onBeforeCompile=shader=>{
+    shader.uniforms.tintProgress=mixAmount;
+    shader.vertexShader="attribute vec3 previousTint; uniform float tintProgress;\n"+
+      shader.vertexShader.replace("#include <color_vertex>",
+        "#include <color_vertex>\nvColor.rgb = mix(previousTint, vColor.rgb, tintProgress);");
+  };
+  const oldPads=pads.map(p=>p.material.color.clone());
+  const newPads=pads.map(p=>p.material.color.clone());
+  function transition(c:Choice){
+    source.array.set(seats.instanceColor!.array);
+    source.needsUpdate=true;
+    pads.forEach((p,i)=>oldPads[i].copy(p.material.color));
+    update(c);
+    pads.forEach((p,i)=>newPads[i].copy(p.material.color));
+    blend(0);
+  }
+  function blend(k:number){
+    mixAmount.value=k;
+    pads.forEach((p,i)=>p.material.color.lerpColors(oldPads[i],newPads[i],k));
+  }
+  function finish(){mixAmount.value=1;}
+  function showSeats(enabled:boolean){
+    seats.visible=backs.visible=enabled;
+  }
   // Limit exact ray tests to the active block's cushions and backs.
   const ray = new T.Raycaster();
   const targets = new T.InstancedMesh(seats.geometry, seats.material, per * 2);
@@ -186,5 +214,5 @@ export function seating(scene: T.Scene) {
     const j = hit.instanceId % per;
     return { ...c, row: Math.floor(j / columns) + 1, seat: (j % columns) + 1 };
   }
-  return { pick, update };
+  return { pick, update, transition, blend, finish, showSeats };
 }

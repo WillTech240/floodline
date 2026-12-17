@@ -1,4 +1,5 @@
 import * as T from "three";
+import {mergeGeometries} from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import {ring} from "./seating";
 
 const V = T.Vector3;
@@ -43,18 +44,45 @@ export function architecture(scene:T.Scene) {
     for(let j=1;j<6;j++)strut(blade,center,a.clone().lerp(b,j/6),.22,steel);
     return blade;
   });
-  for(const mat of [steel,glass,light,ice])mat.transparent=true;
+  // Batch by material and move each panel toward its own perimeter anchors.
+  const batches = [steel, glass, light, ice].map(mat=>{
+    const parts:T.BufferGeometry[]=[];
+    const folded:number[]=[];
+    blades.forEach((blade,i)=>{
+      blade.children.forEach(child=>{
+        if(!(child instanceof T.Mesh)||child.material!==mat)return;
+        child.updateMatrix();
+        const g=child.geometry.clone().applyMatrix4(child.matrix);
+        g.deleteAttribute("uv");
+        const p=g.getAttribute("position");
+        const a=i*Math.PI/6;
+        for(let j=0;j<p.count;j++){
+          const x=p.getX(j),z=p.getZ(j);
+          const angle=Math.atan2(z/50,x/44)-a;
+          const f=Math.hypot(x,z)<1 ? .5 :
+            T.MathUtils.clamp(Math.atan2(Math.sin(angle),Math.cos(angle))*6/Math.PI,0,1);
+          const end=ring(2*i+2*f,31,22.2);
+          if(Math.hypot(x,z)>60)end.set(x,22.2,z);
+          folded.push(end.x,22.2+(p.getY(j)-22)*.012,end.z);
+        }
+        parts.push(g);
+      });
+    });
+    const joined=mergeGeometries(parts);
+    joined.morphAttributes.position=[new T.Float32BufferAttribute(folded,3)];
+    parts.forEach(g=>g.dispose());
+    const mesh=new T.Mesh(joined,mat);
+    mesh.frustumCulled=false;
+    roof.add(mesh);
+    return mesh;
+  });
+  for(const blade of blades){
+    roof.remove(blade);
+    blade.children.forEach(o=>{if(o instanceof T.Mesh && o.geometry!==box)o.geometry.dispose()});
+  }
+  box.dispose();
   return (open:number)=>{
     roof.visible=open<1;
-    if(!roof.visible)return;
-    blades.forEach((p,i)=>{
-      const a=(i+.5)*Math.PI/6;
-      p.position.set(Math.cos(a)*90*open,0,Math.sin(a)*104*open);
-      p.rotation.y=open*.38;
-    });
-    for(const mat of [steel,glass,light,ice]){
-
-      mat.opacity=1-T.MathUtils.smoothstep(open,.35,1);
-    }
+    for(const mesh of batches)mesh.morphTargetInfluences![0]=open;
   };
 }
