@@ -6,7 +6,7 @@ import "@fontsource/inter/latin-600.css";
 import "@fontsource/inter/latin-700.css";
 import "./style.css";
 import {
-  initial,
+  initial, stands, suite, price,
   sections,
   available,
   columns,
@@ -50,22 +50,30 @@ function App() {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<ReturnType<typeof mount> | null>(null);
   const { mode, section: s, row, seat } = c;
-  const map = mode === "overview",
-    inside = mode === "seat";
-  function change(choice: Choice, enter = false) {
-    const next = enter
-      ? {
-          ...choice,
-          mode:
-            choice.mode === "overview"
-              ? ("section" as const)
-              : ("seat" as const),
-        }
-      : choice;
-    if (enter) {
-      history.replaceState(choice, "");
-      history.pushState(next, "", "#" + next.mode);
+  const arrival=mode==="arrival", map=mode==="overview", block=mode==="block", inside=mode==="seat";
+  const [ticket,choose]=useState<Choice>(initial);
+  const [photo,preview]=useState("");
+  function review(choice:Choice){
+    choose(choice);
+    preview(api.current?.preview(choice) || "/stills/match-night.webp");
+    show("Ticket preview");
+  }
+  function change(choice:Choice,enter=false){
+    if(!enter){ set(choice);return; }
+    if(choice.mode==="section"){
+      set(choice);
+      review(choice);
+      return;
     }
+    const next:Choice={...choice,mode:choice.mode==="arrival"?"overview":choice.mode==="overview"?"block":"section"};
+    history.replaceState(choice,"");
+    history.pushState(next,"","#"+next.mode);
+    set(next);
+  }
+  function enterTicket(){
+    close();
+    const next:Choice={...ticket,mode:"seat"};
+    history.pushState(next,"","#seat");
     set(next);
   }
   useEffect(() => {
@@ -122,7 +130,7 @@ function App() {
       if (dialog.current?.open) return;
       if (e.key === "Escape") {
         if (full) expand(false);
-        else if (history.state?.mode !== "overview") history.back();
+        else if (history.state?.mode !== "arrival") history.back();
       }
       if (inside && e.key.startsWith("Arrow")) {
         e.preventDefault();
@@ -142,11 +150,11 @@ function App() {
   function action() {
     if (inside) {
       save(c);
-      show("Your seat");
+      show("Demo confirmed");
     } else change(c, true);
   }
   const same =
-    saved?.section.id === s.id && saved.row === row && saved.seat === seat;
+    saved?.section.id === s.id && saved.row === row && saved.seat === seat && saved.vip === c.vip;
   return (
     <main className={mode + (full ? " focus" : "")}>
       <div className="world" ref={host} aria-hidden="true" />
@@ -175,77 +183,43 @@ function App() {
           </button>
         </nav>
       </header>
-      <div className="guide">
-        <h1>
-          {map
-            ? "Choose a section"
-            : inside
-              ? "View from your seat"
-              : "Choose a seat"}
-        </h1>
-        {fallback ? (
-          <p>Approximate view · Use the list below</p>
-        ) : inside ? (
-          <button onClick={() => api.current?.pan(0, 0, true)}>
-            <Icon name="center" /> Recenter
-          </button>
-        ) : !map ? (
-          <p className="legend">
-            <i />
-            Available <i />
-            Unavailable
-          </p>
-        ) : null}
+      {arrival ? <section className="intro">
+        <div className="eyebrow"><i/> 3D STADIUM TOUR</div>
+        <h1>Find your<br/><em>view.</em></h1>
+        <button className="primary" disabled={!ready} onClick={action}>
+          {ready?"Enter stadium":"Loading arena…"} <span>↗</span>
+        </button>
+        <small>Scroll or tap to begin</small>
+      </section> : <div className="guide" key={mode}>
+        <div className="eyebrow">{map?"01  /  04":block?"02  /  04":inside?"04  /  04":"03  /  04"}　{map?"ARENA":s.stand.toUpperCase()}</div>
+        <h1>{map?"Choose a stand":block?"Choose a block":inside?c.vip?"Skybox view":"View from your seat":"Choose a seat"}</h1>
+        {fallback?<p>Approximate view · Use the list below</p>:inside?
+          <div><button onClick={()=>api.current?.pan(0,0,true)}><Icon name="center"/>Recenter</button>
+          <button className="scan" onClick={()=>api.current?.sweep()}>▶ Panorama</button></div>:
+          mode==="section"?<p className="legend"><i/>Available<i/>Unavailable</p>:null}
+      </div>}
+      <div id="pin" hidden={fallback || inside || arrival || !ready}>
+        {map?s.stand:block?"Block "+s.id:"Row "+row+" · Seat "+seat}
+        <span>{map?"From $"+(s.price-(s.upper?0:30)):"$"+price(c)}</span>
       </div>
-      <div id="pin" hidden={fallback || !map || !ready}>
-        {s.id}
-      </div>
-      {inside && !fallback && (
-        <div className="hint">
-          <Icon name="hand" />
-          Drag to look around
-        </div>
-      )}
-      <footer>
+      {inside && !fallback && <div className="hint"><Icon name="hand"/>Drag to look around</div>}
+      {!arrival && <footer>
         <div className="controls">
-          {!map && (
-            <button className="ghost" onClick={() => history.back()}>
-              {inside ? "Back to section" : "All sections"}
-            </button>
-          )}
-          {!inside && (
-            <button
-              disabled={!ready}
-              className="ghost"
-              onClick={() => show(map ? "Section list" : "Seat list")}
-            >
-              <Icon name="list" />
-              {map ? "Section list" : "Seat list"}
-            </button>
-          )}
+          <button className="ghost" onClick={()=>history.back()}>{inside?"Change seat":map?"Exterior":block?"Stands":"Blocks"}</button>
+          {!inside && <button className="ghost" disabled={!ready} onClick={()=>show(map?"Stands":block?"Section list":"Seat list")}>
+            <Icon name="list"/>{map?"Stands":block?"Blocks":"Seats"}
+          </button>}
         </div>
         <div className="details" aria-live="polite">
-          <strong>{s.id}</strong>
-          <div>
-            <b>{map ? s.stand : "Row " + row + " · Seat " + seat}</b>
-            <small>{map ? s.tier : s.stand + " · " + s.tier}</small>
-          </div>
+          {!map && <strong>{c.vip?"VIP":s.id}</strong>}
+          <div><b>{map||block?s.stand:c.vip?"Skybox "+(s.side+1):"Row "+row+" · Seat "+seat}</b>
+          <small>{map?"12 blocks":c.vip?"Executive level":s.tier}</small></div>
         </div>
-        <div className="price">
-          <b>${s.price}</b>
-          <small>Sample price</small>
-        </div>
+        <div className="price"><b>{map?"From $"+(s.price-(s.upper?0:30)):"$"+price(c)}</b><small>Sample price</small></div>
         <button className="primary" onClick={action} disabled={!ready}>
-          <Icon name="seat" />
-          {map
-            ? "View section"
-            : inside
-              ? same
-                ? "Seat selected"
-                : "Select seat"
-              : "View from seat"}
+          <Icon name="seat"/>{map?"View stand":block?"View block":inside?same?"View ticket":"Confirm ticket":"Preview ticket"}
         </button>
-      </footer>
+      </footer>}
       <dialog ref={dialog} onClose={() => show("")} aria-label={panel}>
         <div className="top">
           <h2>{panel}</h2>
@@ -253,16 +227,35 @@ function App() {
             <Icon name="close" />
           </button>
         </div>
+        {panel==="Stands" && <div className="list">{stands.map((stand,i)=>
+          <button key={stand} aria-pressed={stand===s.stand} onClick={()=>{change({...initial,mode:"overview",section:sections[i*6+24]},true);close()}}>
+            {stand}<span>From ${sections[i*6+24].price}</span>
+          </button>)}</div>}
+        {panel==="Ticket preview" && <>
+          <div className="toggle">
+            <button aria-pressed={!ticket.vip} onClick={()=>review(c)}>Standard</button>
+            <button aria-pressed={!!ticket.vip} onClick={()=>review({...c,section:suite(s),vip:true})}>VIP skybox</button>
+          </div>
+          <article className={ticket.vip?"pass vip":"pass"} key={String(ticket.vip)}>
+            <img src={photo} alt={fallback?"Illustrative stadium view":"Pitch view from this position"}/>
+            <div><small>{ticket.section.stand}</small>
+            <h2>{ticket.vip?"Skybox "+(ticket.section.side+1):"Block "+s.id}</h2>
+            {ticket.vip?"Executive lounge":"Row "+ticket.row+" · Seat "+ticket.seat}
+            <b>${price(ticket)}</b></div>
+          </article>
+          <p>{fallback?"Illustrative preview. ":""}{ticket.vip?"Private suite between tiers · One guest":"Standard admission · "+s.tier} · Demo only</p>
+          <button className="primary" onClick={enterTicket}>{ticket.vip?"Enter skybox":"View from seat"} →</button>
+        </>}
         {panel === "Section list" && (
           <div className="list">
-            {[...sections]
+            {sections.filter(item=>item.stand===s.stand)
               .sort((a, b) => a.id - b.id)
               .map((item) => (
                 <button
                   key={item.id}
                   aria-pressed={s.id === item.id}
                   onClick={() => {
-                    change({ ...initial, section: item }, true);
+                    change({ ...initial, mode:"block",section: item }, true);
                     close();
                   }}
                 >
@@ -289,7 +282,6 @@ function App() {
                         aria-pressed={row === r + 1 && seat === j + 1}
                         onClick={() => {
                           change({ ...c, row: r + 1, seat: j + 1 }, true);
-                          close();
                         }}
                       >
                         {j + 1}
@@ -301,16 +293,16 @@ function App() {
             </div>
           </>
         )}
-        {panel === "Your seat" && (
+        {panel === "Demo confirmed" && (
           <>
             <h3>
-              {s.stand} · {s.tier}
+              {s.stand} · {c.vip?"Executive level":s.tier}
             </h3>
             <p>
-              Section {s.id} · Row {row} · Seat {seat}
+              {c.vip?"VIP skybox "+(s.side+1):"Block "+s.id+" · Row "+row+" · Seat "+seat}
             </p>
             <p>
-              ${s.price} sample price. This selection is saved for this session
+              ${price(c)} sample price. This selection is saved for this session
               only. No booking or payment is made.
             </p>
             <button
@@ -323,6 +315,7 @@ function App() {
             >
               Change seat
             </button>
+            <button onClick={()=>{close();history.go(-3)}}>Return to arena</button>
           </>
         )}
         {panel === "The venue" && (

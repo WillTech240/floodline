@@ -8,14 +8,15 @@ Use Node 24 and npm. Run `npm ci` and `npm run dev` for development. For a produ
 
 ## Explore
 
-Hover over a block and click to fly in. On touch, preview a block and confirm with View section. Pick a cyan seat or use the seat list. Drag or use arrow keys to look around. Recenter restores the initial sightline. Use Escape, browser Back or the on-screen controls to reverse the two flights. Focus mode hides the information bar until the close control is pressed.
+Enter the stadium to open the roof. Click or tap a stand, a block and a cyan seat. The lists provide keyboard access. Scrolling down advances the current choice and scrolling up reverses the flight. Escape and browser Back also retrace the route.
 
-Section 303, row 6, seat 11 is a reproducible sample. Select seat displays the local summary. Change seat clears the selection and returns to the block.
+Block 303, row 6, seat 11 is a reproducible sample. Compare the standard ticket with the VIP skybox, then enter the chosen view. Drag or use arrow keys to pan. Panorama plays a 12.5-second sweep. Recenter restores the sightline. Confirm ticket displays a local demo summary without placing an order.
 
 ## Implementation
 
 - `src/shots.ts` defines section identifiers, prices and deterministic availability.
 - `src/seating.ts` defines shared coordinates, seat instancing, availability colors and raycasting.
+- `src/architecture.ts` animates the twelve roof panels.
 - `src/stadium.ts` generates the architectural shell, pitch, floodlights and surrounding city.
 - `src/camera.ts` computes viewpoints and interpolates each flight. `src/render.ts` handles drawing, pointer input, panning and reduced motion.
 - `src/main.tsx` controls selection, keyboard navigation, history and the fallback. `src/style.css` contains layout and colors.

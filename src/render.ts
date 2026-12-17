@@ -1,6 +1,7 @@
 import * as T from "three";
 import { apply, pose, interpolate } from "./camera";
-import { at, seating } from "./seating";
+import { architecture } from "./architecture";
+import { at, seatPoint, seating } from "./seating";
 import { createStadium } from "./stadium";
 import { available, type Choice } from "./shots";
 export function mount(
@@ -16,6 +17,9 @@ export function mount(
   const canvas = renderer.domElement;
   const { scene, sky, canopy } = createStadium();
   const model = seating(scene);
+  const roof = architecture(scene);
+  const skyline=scene.getObjectByName("skyline")!;
+  let aperture = first.mode==="arrival"?0:1;
   const camera = new T.PerspectiveCamera(50, 1, 0.05, 1100);
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const label = document.querySelector<HTMLElement>("#pin")!;
@@ -34,20 +38,24 @@ export function mount(
     apply(camera, view);
     sky.position.copy(view.position);
     canopy.visible = view.position.y < 23.1;
-    const point = at(current.section, 6, 9);
+    roof(aperture);
+    skyline.visible=view.position.y>45;
+    const point = current.mode==="section"?seatPoint(current):at(current.section, 6, 9);
     point.y += 0.7;
     point.project(camera);
-    label.style.left = (point.x + 1) * 50 + "%";
+    label.style.left = "clamp(91px, "+ (point.x + 1) * 50 + "%, 100% - 91px)";
     label.style.top =
       ((1 - point.y) * 50 * host.clientHeight) /
         host.parentElement!.clientHeight +
       (100 * host.offsetTop) / host.parentElement!.clientHeight +
       "%";
-    label.hidden = busy || current.mode !== "overview";
+    label.hidden = busy || ["arrival","seat"].includes(current.mode);
+    label.classList.toggle("below",point.y>.48);
     renderer.render(scene, camera);
   }
   function settle() {
     cancelAnimationFrame(frame);
+    aperture = current.mode==="arrival"?0:1;
     busy = false;
     host.dataset.busy = "false";
     model.update(current);
@@ -62,16 +70,18 @@ export function mount(
     renderer.setSize(host.clientWidth, host.clientHeight, false);
     settle();
   }
-  const observer = new ResizeObserver(resize);
+  const observer = new ResizeObserver(()=>{
+    if(canvas.clientWidth!==host.clientWidth||canvas.clientHeight!==host.clientHeight||
+      camera.aspect!==host.clientWidth/host.clientHeight) resize();
+  });
   observer.observe(host);
   model.update(first);
   resize();
   function set(c: Choice) {
     const before = current;
     current = c;
-    model.update(c);
-    if (before.mode === c.mode) {
-      if (!busy && c.mode !== "seat") draw();
+    if (before.mode === c.mode && before.vip===c.vip) {
+      if (!busy && c.mode !== "seat") {model.update(c);draw();}
       return;
     }
     cancelAnimationFrame(frame);
@@ -79,13 +89,14 @@ export function mount(
     if (motion.matches) return settle();
     const start = view,
       end = pose(c, camera.aspect),
-      high = [before.mode, c.mode].includes("overview");
-    const duration = c.mode === "overview" ? 1000 : 850;
+      high = ![before.mode,c.mode].includes("seat") || [before.mode,c.mode].includes("overview");
+    const startOpen=aperture, endOpen=c.mode==="arrival"?0:1;
+    const duration = (c.vip||before.vip) ? 2600 : startOpen!==endOpen ? 2050 : high ? 1550 : 1860;
     busy = true;
     host.dataset.busy = "true";
     const outbound = c.mode === "overview" || before.mode === "seat";
     const early = outbound ? c : before;
-    model.update(early);
+    if(early!==before)model.update(early);
     let changed = false;
     let origin = 0;
     function animate(now: number) {
@@ -96,11 +107,27 @@ export function mount(
         changed = true;
       }
       if (t >= 1) return settle();
-      view = interpolate(start, end, t, high, c.section, outbound);
+      view = interpolate(start, end, t, high, outbound, !!(c.vip||before.vip));
+      aperture=T.MathUtils.lerp(startOpen,endOpen,T.MathUtils.smootherstep(t,.05,.92));
       draw();
       frame = requestAnimationFrame(animate);
     }
     frame = requestAnimationFrame(animate);
+  }
+
+  function sweep(){
+    if (busy||motion.matches||current.mode!=="seat") return;
+    cancelAnimationFrame(frame);
+    const start=performance.now(), base=pose(current,camera.aspect), from=yaw;
+    function scan(now:number){
+      const t=Math.min(1,(now-start)/12500);
+      const phase=T.MathUtils.smootherstep(t,0,.22)-2*T.MathUtils.smootherstep(t,.22,.74)+T.MathUtils.smootherstep(t,.74,1);
+      yaw=targetYaw=from*(1-T.MathUtils.smoothstep(t,0,.22))+phase*1.14;
+      view={...base,yaw:base.yaw+yaw,pitch:base.pitch+tilt};
+      draw();
+      if(t<1)frame=requestAnimationFrame(scan);
+    }
+    frame=requestAnimationFrame(scan);
   }
   function pan(dx: number, dy: number, reset = false) {
     if (current.mode !== "seat" || busy) return;
@@ -128,6 +155,7 @@ export function mount(
   let drag: PointerEvent | undefined;
   function pick(e: PointerEvent, enter: boolean) {
     if (busy || current.mode === "seat") return;
+    if(current.mode==="arrival"){if(enter)change(current,true);return;}
     const rect = canvas.getBoundingClientRect();
     const hit = model.pick(
       camera,
@@ -146,6 +174,7 @@ export function mount(
     change(hit, enter);
   }
   canvas.onpointerdown = (e) => {
+    if(!busy && current.mode==="seat")cancelAnimationFrame(frame);
     drag = e;
     canvas.setPointerCapture(e.pointerId);
   };
@@ -166,10 +195,42 @@ export function mount(
       drag &&
       Math.hypot(drag.clientX - e.clientX, drag.clientY - e.clientY) < 9
     )
-      pick(e, e.pointerType === "mouse");
+      pick(e, true);
     drag = undefined;
   };
+  let lastScroll=0;
+  canvas.onwheel=(event)=>{
+    if(busy||document.querySelector("dialog[open]")||Math.abs(event.deltaY)<5||event.ctrlKey)return;
+    const now=performance.now();
+    if(now-lastScroll<600)return;
+    lastScroll=now;
+    if(event.deltaY<0 && current.mode!=="arrival") history.back();
+    else if(event.deltaY>0 && current.mode!=="seat")change(current,true);
+  };
+  function preview(c:Choice){
+    const thumb = document.createElement("canvas");
+    thumb.width=640; thumb.height=360;
+    const lens=new T.PerspectiveCamera(55,16/9,.05,1100);
+    apply(lens,pose({...c,mode:"seat"},16/9));
+    const size=renderer.getSize(new T.Vector2());
+    const pixel=renderer.getPixelRatio();
+    renderer.setPixelRatio(1);
+    renderer.setSize(640,360,false);
+    sky.position.copy(lens.position);
+    canopy.visible=true;
+    roof(1);
+    model.update({...c,mode:"seat"});
+    renderer.render(scene,lens);
+    thumb.getContext("2d")!.drawImage(canvas,0,0);
+    renderer.setPixelRatio(pixel);
+    renderer.setSize(size.x,size.y,false);
+    model.update(current);
+    draw();
+    return thumb.toDataURL("image/jpeg",.9);
+  }
   return {
+    preview,
+    sweep,
     set,
     pan,
     dispose() {

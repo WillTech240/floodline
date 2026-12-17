@@ -247,6 +247,7 @@ export function createStadium() {
   scene.add(rim);
   const { sky, twilight } = makeSky(scene);
   const canopy = arena(scene);
+  hospitality(scene);
   const field = new T.Mesh(
     new T.PlaneGeometry(78, 117),
     new T.MeshStandardMaterial({ map: pitchMap(), roughness: 1 }),
@@ -294,8 +295,8 @@ function arena(scene: T.Scene) {
   band(0, 0.58, 11.3, 7.3, dark);
   band(11.3, 7.3, 14, 7.3, silver);
   band(14, 7.3, 14, 10.3, dark);
-  band(13.97, 8.3, 13.97, 8.5, ice);
-  band(13.96, 9.3, 13.96, 9.48, basic(0xffcb84));
+  band(13.99, 8.3, 13.99, 8.5, ice);
+  band(13.99, 9.3, 13.99, 9.48, basic(0xffcb84));
   band(14, 10.28, 25.3, 18.8, dark);
   band(25.3, 18.8, 29, 18.8, dark);
   band(29, 18.8, 29, 22, dark);
@@ -417,6 +418,23 @@ function arena(scene: T.Scene) {
       ctx.fillRect(p.x - 6, p.z - 6, 12, 12);
     }
   });
+  const buildings:Parameters<typeof batches>[3]=[],windows:typeof buildings=[];
+  const rand=rng(615);
+  for(let x=-280;x<=280;x+=16)for(let z=-280;z<=280;z+=16){
+    if((Math.abs(x)<104 && Math.abs(z)<124)||rand()<.18)continue;
+    const h=3+Math.pow(rand(),3)*24;
+    buildings.push({pos:new T.Vector3(x,h/2,z),size:new T.Vector3(11,h,11)});
+    for(let i=0;i<8;i++){
+      const pos=new T.Vector3(x+rand()*9-4.5,1+rand()*(h-1),z+5.52);
+      if(i%2)pos.set(x+5.52,pos.y,z+rand()*9-4.5);
+      windows.push({pos,size:new T.Vector3(i%2?.1:1.2,.5,i%2?1.2:.1),color:new T.Color(rand()<.6?0xffbd6b:0x89d3ff)});
+    }
+  }
+  const skyline = new T.Group();
+  scene.add(skyline);
+  batches(skyline,new T.BoxGeometry(),metal(0x101c32),buildings);
+  batches(skyline,new T.BoxGeometry(),basic(0xffffff),windows);
+  skyline.name="skyline";
   const land = new T.Mesh(
     new T.PlaneGeometry(614.4, 614.4),
     new T.MeshBasicMaterial({ map: city, toneMapped: false }),
@@ -425,4 +443,45 @@ function arena(scene: T.Scene) {
   land.position.y = -0.15;
   scene.add(land);
   return roof;
+}
+
+// Recessed lounges and illuminated stair nosings in the aisles.
+function hospitality(scene:T.Scene) {
+  const lines:[T.Vector3,T.Vector3][]=[];
+  const steps:[T.Vector3,T.Vector3][]=[];
+  const boxes:Parameters<typeof batches>[3]=[];
+  const lights:typeof boxes=[];
+  for(let i=0;i<24;i++){
+    for(const upper of [false,true]){
+      const rise=upper?.71:.56;
+      const point=(j:number,h:number)=>ring(i,(upper?14:0)+j*.94,(upper?10.3:.6)+j*rise+h);
+      lines.push([point(.3,.92),point(11.7,.92)]);
+      for(let j=1;j<=11;j+=2)lines.push([point(j,0),point(j,.92)]);
+      for(let j=0;j<24;j++){
+        const a=point(j/2,.06);
+        const axis=ring(i+.01,0,0).sub(ring(i-.01,0,0)).normalize();
+        steps.push([a.clone().addScaledVector(axis,-.54),a.clone().addScaledVector(axis,.54)]);
+      }
+    }
+    if(![0,5,6,11,12,17,18,23].includes(i))continue;
+    const rot= -Math.round(i/6)*Math.PI/2;
+    const half=(i===5||i===6||i===17||i===18)?6.5:7.5;
+    function add(x:number,d:number,h:number,w:number,y:number,z:number,color:number,lit=false){
+      const pos=ring(i+.5,d,h).add(new T.Vector3(0,0,x).applyAxisAngle(new T.Vector3(0,1,0),rot));
+      (lit?lights:boxes).push({pos,size:new T.Vector3(z,y,w),rot,color:new T.Color(color)});
+    }
+    add(0,13.9,8.83,half*2,2.94,.12,0x582e22);
+    add(0,12.6,10.13,half*2,.18,2.65,0x996043);
+    add(0,11.51,10,half*2,.06,.1,0xffca7a,true);
+    for(const x of [-half,half]) add(x,12.65,8.8,.14,3,2.65,0x253142);
+    for(let j=-5;j<=5;j++){
+      add(j,13.65,9.4,.052,1.15,.12,0xffb477,true);
+      add(j,13.1,7.62,.86,.48,.78,0x192133);
+      add(j,13.4,8.1,.86,.68,.16,0x252430);
+    }
+  }
+  batches(scene,new T.BoxGeometry(),metal(0xffffff),boxes);
+  batches(scene,new T.BoxGeometry(),basic(0xffffff),lights);
+  beams(scene,lines,metal(0xb6c4d0),.055);
+  beams(scene,steps,basic(0x96aac2),.045);
 }

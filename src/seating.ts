@@ -98,34 +98,35 @@ export function seating(scene: T.Scene) {
   });
   scene.add(seats, backs);
   let last = -1,
-    detail = false;
+    detail = false, previousMode:Choice["mode"]|undefined;
   function update(c: Choice) {
     const selected = sections.indexOf(c.section);
-    const close = c.mode !== "overview";
+    const close = c.mode === "section" || c.mode === "seat";
     function paint(i: number) {
       const s = sections[i];
-      const active = selected === i;
+      const active = c.mode === "overview" ? c.section.stand === s.stand : selected === i;
+      const mapColor = s.upper ? 0x831936 : 0xae2038;
       pads[i].material.color.set(
-        active && !close
+        active && !close && c.mode !== "arrival"
           ? cyan
           : close
             ? 0x08192c
             : s.upper
-              ? 0x10375d
-              : 0x134574,
+              ? 0x75182f
+              : 0x971b31,
       );
       for (let j = 0; j < per; j++) {
         const r = Math.floor(j / columns) + 1,
           n = (j % columns) + 1;
-        let color = s.upper ? 0x246aa4 : 0x2c87b8;
-        if (active && c.mode === "overview") color = cyan;
+        let color = mapColor;
+        if (active && !close && c.mode !== "arrival") color = cyan;
         if (close)
           color =
             active && c.mode === "section"
               ? available(s, r, n)
                 ? cyan
                 : 0x102139
-              : 0x1b466d;
+              : mapColor;
         if (active && c.mode === "section" && r === c.row && n === c.seat)
           color = 0xffbf36;
         const tint = new T.Color(color).multiplyScalar(
@@ -135,11 +136,18 @@ export function seating(scene: T.Scene) {
         backs.setColorAt(i * per + j, tint);
       }
     }
-    if (last < 0 || close !== detail) sections.forEach((_, i) => paint(i));
+    if (last < 0 || close !== detail || c.mode!==previousMode) sections.forEach((_, i) => paint(i));
+    else if(c.mode==="overview"){
+      if(sections[last].stand===c.section.stand)return;
+      sections.forEach((s,i)=>{
+        if(s.stand===sections[last].stand||s.stand===c.section.stand)paint(i);
+      });
+    }
     else {
       paint(last);
       paint(selected);
     }
+    previousMode=c.mode;
     detail = close;
     last = selected;
     seats.instanceColor!.needsUpdate = backs.instanceColor!.needsUpdate = true;
@@ -151,9 +159,9 @@ export function seating(scene: T.Scene) {
   let targetSection = -1;
   function pick(camera: T.Camera, x: number, y: number, c: Choice) {
     ray.setFromCamera(new T.Vector2(x, y), camera);
-    if (c.mode === "overview") {
+    if (c.mode === "overview" || c.mode === "block") {
       const hit = ray.intersectObjects(pads, false)[0];
-      if (hit)
+      if (hit && (c.mode !== "block" || sections[pads.indexOf(hit.object as typeof pads[number])].stand === c.section.stand))
         return {
           ...c,
           section: sections[pads.indexOf(hit.object as (typeof pads)[number])],
